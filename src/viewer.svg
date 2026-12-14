@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">
+<title>Rust syntax tree</title>
+<style>
+  svg { background: #fafcff; user-select: none; touch-action: none; cursor: grab }
+  path { fill: none; stroke: #87a5bc; stroke-width: 1.5 }
+  rect { fill: #fff3db; stroke: #aec9dd }
+  text { font: 14px monospace; fill: #163550; text-anchor: middle }
+  .type { font-size: 12px; fill: #116558 }
+  [role=button] { cursor: pointer }
+  [role=button] rect { fill: #e6f3ff }
+  [aria-expanded=false] rect { fill: #b9dcff }
+  [role=button]:hover rect, [role=button]:focus rect { stroke: #1368a9; stroke-width: 2 }
+  #hint { font: 13px system-ui; pointer-events: none }
+</style>
+<g id="scene"><!-- tree --></g>
+<text id="hint" x="50%" y="23">Click a branch to fold or expand · Drag to pan · Scroll to zoom · Double-click to fit</text>
+<script><![CDATA[
+const svg = document.documentElement;
+const scene = document.getElementById("scene");
+let x, y, scale;
+
+function move() {
+  scene.setAttribute("transform", `translate(${x} ${y}) scale(${scale})`);
+}
+
+// Each subtree owns a horizontal strip wide enough for its visible children.
+// Moving its group moves all descendants and their connecting lines together.
+function layout(node) {
+  const [, box, children] = node.children;
+  const [rect, text, type] = box.children;
+  const width = Math.max(text.getComputedTextLength(), type?.getComputedTextLength() || 0) + 28;
+  rect.setAttribute("width", width);
+  rect.setAttribute("x", -width / 2);
+  if (!children.childElementCount || children.style.display === "none") return width;
+
+  const widths = Array.from(children.children, layout);
+  const total = widths.reduce((a, b) => a + b + 16);
+  let left = -total / 2;
+  for (const [i, child] of Array.from(children.children).entries()) {
+    const dx = left + widths[i] / 2;
+    child.setAttribute("transform", `translate(${dx} 82)`);
+    const start = rect.height.baseVal.value / 2 - 82;
+    const end = -child.children[1].firstElementChild.height.baseVal.value / 2;
+    child.firstElementChild.setAttribute("d", `M ${-dx} ${start} C ${-dx} -41 0 -41 0 ${end}`);
+    left += widths[i] + 16;
+  }
+  return Math.max(total, width);
+}
+
+function fit() {
+  const width = layout(scene.firstElementChild);
+  scale = Math.min(1.25, (innerWidth - 32) / width, (innerHeight - 65) / scene.getBBox().height);
+  x = innerWidth / 2;
+  y = 46 + 17 * scale;
+  move();
+}
+
+function prepare(node, depth = 0) {
+  const [, box, children] = node.children;
+  if (!children.childElementCount) return;
+  const text = box.children[1];
+  const label = text.textContent;
+  box.setAttribute("role", "button");
+  box.setAttribute("tabindex", "0");
+  function expand(open) {
+    children.style.display = open ? "" : "none";
+    box.setAttribute("aria-expanded", open);
+    text.textContent = label + (open ? "  −" : "  +");
+  }
+  function toggle() {
+    // Preserve the position of the branch the reader is exploring.
+    const before = box.getScreenCTM().e;
+    expand(children.style.display === "none");
+    layout(scene.firstElementChild);
+    x += before - box.getScreenCTM().e;
+    move();
+  }
+  expand(!overview || depth !== 2);
+  box.onclick = toggle;
+  box.onkeydown = event => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      toggle();
+    }
+  };
+  for (const child of children.children) prepare(child, depth + 1);
+}
+
+svg.onpointerdown = event => {
+  if (!event.target.closest("[role=button]")) svg.setPointerCapture(event.pointerId);
+};
+svg.onpointermove = event => {
+  if (!svg.hasPointerCapture(event.pointerId)) return;
+  x += event.movementX;
+  y += event.movementY;
+  move();
+};
+svg.addEventListener("wheel", event => {
+  event.preventDefault();
+  const next = Math.max(0.02, Math.min(5, scale * Math.exp(-event.deltaY * 0.0015)));
+  x = event.clientX + (x - event.clientX) * next / scale;
+  y = event.clientY + (y - event.clientY) * next / scale;
+  scale = next;
+  move();
+}, { passive: false });
+svg.ondblclick = fit;
+window.onresize = fit;
+// Start wide trees with a readable overview. Opening a branch reveals its subtree.
+const overview = layout(scene.firstElementChild) > innerWidth * 1.5;
+prepare(scene.firstElementChild);
+fit();
+]]></script>
+</svg>

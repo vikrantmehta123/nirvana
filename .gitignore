@@ -1,0 +1,8 @@
+/target/
+/mir_dump/
+/nll-facts/
+/*.svg
+/*.dot
+/*.html
+/*.rmeta
+/rustc-ice-*.txt

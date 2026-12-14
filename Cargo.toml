@@ -1,0 +1,16 @@
+[package]
+name = "nirvana"
+version = "0.1.0"
+edition = "2024"
+
+description = "An interactive terminal explorer for Rust compiler trees, MIR and borrow checking"
+readme = "README.md"
+include = ["src/**", "Cargo.*", "README.md", "examples/*.rs", "tests/fixtures/*.rs"]
+
+[dependencies]
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+crossterm = "0.29"
+serde_json = "1"
+tempfile = "3"
+unicode-width = "0.2"
+regex = "1"
