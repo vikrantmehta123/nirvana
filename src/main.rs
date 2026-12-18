@@ -1,61 +1,57 @@
-#![feature(rustc_private)]
-
+#![recursion_limit = "1024"]
+#![feature(
+    rustc_private,
+    type_info,
+    ptr_metadata,
+    specialization,
+    const_heap,
+    core_intrinsics
+)]
+#![allow(incomplete_features, internal_features)]
+extern crate indexmap;
 extern crate rustc_ast;
-extern crate rustc_ast_pretty;
+extern crate rustc_data_structures;
 extern crate rustc_driver;
+extern crate rustc_hir;
+extern crate rustc_index;
 extern crate rustc_interface;
+extern crate rustc_middle;
+extern crate rustc_parse;
+extern crate rustc_public;
+extern crate rustc_session;
 extern crate rustc_span;
-
-mod ast_visitor;
-mod tui;
-
-use std::{env, io};
-
-use rustc_driver::{Callbacks, Compilation, catch_fatal_errors, compiler_entrypoint};
-use rustc_interface::interface::Compiler;
-
-struct AstCallback<'a> {
-    filename: &'a str,
-    result: Option<io::Result<()>>,
-}
-
-impl Callbacks for AstCallback<'_> {
-    fn after_crate_root_parsing(
-        &mut self,
-        compiler: &Compiler,
-        krate: &mut rustc_ast::Crate,
-    ) -> Compilation {
-        if compiler.sess.dcx().has_errors().is_none() {
-            // Keep the original nodes and rustc's session available for on-demand inspection.
-            let ast = ast_visitor::collect(krate, compiler.sess.source_map(), self.filename);
-            self.result = Some(tui::run(&ast));
-        }
-        Compilation::Stop
+extern crate rustc_type_ir;
+extern crate smallvec;
+extern crate thin_vec;
+mod cargo;
+mod graph;
+mod nav;
+mod session;
+mod ui;
+extern crate rustc_lexer;
+mod driver;
+mod model;
+mod reflect;
+use clap::Parser;
+use std::{env, process::ExitCode};
+fn main() -> ExitCode {
+    if let Some(dir) = env::var_os("RUSTVIZ_CAPTURE") {
+        return driver::run(dir.into());
     }
-}
-
-fn main() -> io::Result<()> {
-    let mut args = env::args().skip(1);
-    let filename = args.next().unwrap_or_else(|| "sample.rs".into());
-    if args.next().is_some() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "usage: nirvana [file.rs]",
-        ));
+    if env::var_os("RUSTVIZ_WRAPPER").is_some() {
+        return cargo::wrapper();
     }
-
-    let path = env::current_dir()?.join(&filename);
-    let input = path
-        .to_str()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "input path is not UTF-8"))?;
-    let mut callback = AstCallback {
-        filename: &filename,
-        result: None,
+    let cli = cargo::Cli::parse();
+    let result = if let Some(path) = &cli.dump {
+        session::dump(&cli, path)
+    } else {
+        ui::run(cli)
     };
-    let args = ["nirvana".into(), "--edition=2024".into(), input.into()];
-    catch_fatal_errors(|| compiler_entrypoint(&args, &mut callback))
-        .map_err(|_| io::Error::other("rustc could not parse the input"))?;
-    callback
-        .result
-        .unwrap_or_else(|| Err(io::Error::other("rustc could not parse the input")))
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
 }

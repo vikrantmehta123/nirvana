@@ -1,0 +1,6 @@
+[package]
+name = "demo_macros"
+edition = "2024"
+version = "0.1.0"
+[lib]
+proc-macro = true
