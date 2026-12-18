@@ -26,11 +26,13 @@ Pass a single Cargo package root. By default the library wins, followed by the f
 
 `--dump` requires an empty or new directory. Extensionless files contain JSON arenas. Each `.txt` holds native compiler output or the diagnostics for that mode. Compilation failure produces a nonzero exit in dump mode and keeps earlier results. The interactive session stays open for inspection. Use `!` for diagnostics.
 
+The eight tabs are Source, Expanded, AST, HIR, Typed, THIR, MIR and CFG. HIR opens as text. Press `v` for its tree. All 15 compiler modes remain available through `--dump`.
+
 ## Follow an async function
 
-1. Open `fixtures/demo --lib`. In AST, search for `fetch`, use `h` to move up to the function, and press `i`. Look at its signature, body, attributes and spans. AST+ shows expanded code. Search for `ANSWER` to find the constant emitted by the local procedural macro.
+1. Open `fixtures/demo --lib`. In AST, search for `fetch`, use `h` to move up to the function, and press `i`. Look at its signature, body, attributes and spans. Switch to Expanded to see the generated code. Search for `ANSWER` to find the constant emitted by the local procedural macro.
 2. In Typed, search for `typeck` and inspect the enclosing expression. Expand `node_type`, `adjustments` and `args`. Links marked ↗ lead to shared nodes. Press Backspace to return.
-3. Search for `fetch` in THIR. Open the body and its root expression. Flat exposes the same body as ordered index tables. Enter on an ExprId follows it.
+3. Search for `fetch` in THIR. Open the body and its root expression. Press `i` on a body to inspect its index tables. Enter on an ExprId follows it.
 4. In MIR press `p` to reach built MIR and search for `Yield`. In optimized MIR look for `coroutine_layout` and the generated drop bodies. In CFG use `/fetch` then `n` to cycle through related bodies. Follow branches with `l`, inspect a block with `i`, or jump to structured MIR with Enter.
 
 ## Keyboard

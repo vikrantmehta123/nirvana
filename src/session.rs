@@ -3,7 +3,18 @@ use crate::{
     model::Arena,
 };
 use std::{env, fs, io, path::Path, process::Command, sync::mpsc};
-pub const MODES: [&str; 15] = [
+pub const TABS: [(&str, &str); 8] = [
+    ("Source", "normal"),
+    ("Expanded", "expanded"),
+    ("AST", "ast-tree"),
+    ("HIR", "hir"),
+    ("Typed", "hir,typed"),
+    ("THIR", "thir-tree"),
+    ("MIR", "mir"),
+    ("CFG", "mir-cfg"),
+];
+
+const DUMP_MODES: [&str; 15] = [
     "normal",
     "expanded",
     "expanded,identified",
@@ -95,13 +106,17 @@ fn extract(cli: &Cli, dir: &Path, send: &impl Fn(Event) -> io::Result<()>) -> io
         "stable-mir",
     ] {
         let p = dir.join(name);
-        if p.exists() && cli.dump.is_none() {
+        if p.exists() && cli.dump.is_none() && !matches!(name, "ast-tree,expanded" | "stable-mir") {
             send(Event::Progress(format!("Indexing {name}")))?;
             let a: Arena = serde_json::from_slice(&fs::read(p)?)?;
             send(Event::Data(name, a))?;
         }
     }
-    for (i, mode) in MODES.iter().enumerate() {
+    for mode in DUMP_MODES {
+        let tab = TABS.iter().position(|&(_, printer)| printer == mode);
+        if cli.dump.is_none() && tab.is_none() {
+            continue;
+        }
         send(Event::Progress(format!("Printing {mode}")))?;
         let result = command(&call, Path::new(&call.args[0]))
             .arg(format!("-Zunpretty={mode}"))
@@ -117,7 +132,7 @@ fn extract(cli: &Cli, dir: &Path, send: &impl Fn(Event) -> io::Result<()>) -> io
             fs::write(dir.join(format!("{mode}.txt")), text)?
         } else {
             send(Event::Text(
-                i,
+                tab.expect("interactive printer has a tab"),
                 String::from_utf8_lossy(&text)
                     .lines()
                     .map(str::to_owned)

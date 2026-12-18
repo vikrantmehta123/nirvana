@@ -3,7 +3,7 @@ use crate::{
     graph::Diagram,
     model::*,
     nav::Nav,
-    session::{self, Event as Update, MODES},
+    session::{self, Event as Update, TABS},
 };
 use crossterm::event::{self, KeyCode as K, KeyEvent, KeyEventKind, KeyModifiers as M};
 use ratatui::{
@@ -23,10 +23,21 @@ const PURPLE: Color = Color::Rgb(203, 166, 247);
 const GOLD: Color = Color::Rgb(249, 226, 175);
 const CYAN: Color = Color::Rgb(137, 220, 235);
 const ORANGE: Color = Color::Rgb(250, 179, 135);
-const NAMES: [&str; 15] = [
-    "Source", "Expanded", "+IDs", "Hygiene", "AST", "AST+", "HIR", "+IDs", "Typed", "HIR tree",
-    "THIR", "Flat", "MIR", "Stable", "CFG",
-];
+const AST: usize = 2;
+const HIR: usize = 3;
+const THIR: usize = 5;
+const MIR: usize = 6;
+const CFG: usize = 7;
+
+fn structure(i: usize, phase: usize) -> &'static str {
+    match i {
+        HIR => "hir-tree",
+        THIR => "thir-flat",
+        MIR | CFG => PHASES[phase],
+        _ => TABS[i].1,
+    }
+}
+
 const PHASES: [&str; 3] = ["mir", "built", "analysis"];
 const HELP: &str = "rustviz    ·    Esc to return
 Tab / Shift+Tab   Next / previous representation
@@ -75,7 +86,7 @@ struct App {
     cli: Cli,
     rx: mpsc::Receiver<Update>,
     arenas: HashMap<&'static str, Arena>,
-    tabs: [Tab; 15],
+    tabs: [Tab; TABS.len()],
     tab: usize,
     phase: usize,
     progress: String,
@@ -93,8 +104,11 @@ impl App {
             cli,
             rx,
             arenas: HashMap::new(),
-            tabs: Default::default(),
-            tab: 4,
+            tabs: std::array::from_fn(|i| Tab {
+                text: i == HIR,
+                ..Default::default()
+            }),
+            tab: AST,
             phase: 0,
             progress: "Starting".into(),
             diag: String::new(),
@@ -106,11 +120,7 @@ impl App {
         }
     }
     fn mode(&self) -> &'static str {
-        match self.tab {
-            10 => "thir-flat",
-            12 | 14 => PHASES[self.phase],
-            i => MODES[i],
-        }
+        structure(self.tab, self.phase)
     }
     fn update(&mut self, u: Update) {
         match u {
@@ -122,13 +132,10 @@ impl App {
             }
             Update::Text(i, l) => self.tabs[i].lines = l,
             Update::Data(name, a) => {
-                for i in 0..15 {
-                    if MODES[i] == name
-                        || (i == 10 && name == "thir-flat")
-                        || (i == 14 && name == "mir")
-                    {
-                        let n = &mut self.tabs[i].nav;
-                        if i == 10 {
+                for (i, tab) in self.tabs.iter_mut().enumerate().skip(AST) {
+                    if structure(i, 0) == name {
+                        let n = &mut tab.nav;
+                        if i == THIR {
                             n.hierarchy(&a)
                         }
                         n.open.insert(0);
@@ -175,7 +182,7 @@ impl App {
         }
         let Some(loc) = self.arenas.get(self.mode()).and_then(|a| {
             let nav = &self.tabs[self.tab].nav;
-            if self.tab == 14 && nav.focus.is_empty() {
+            if self.tab == CFG && nav.focus.is_empty() {
                 let block = a
                     .graphs
                     .get(self.graph.function)?
@@ -189,16 +196,12 @@ impl App {
             self.notice = "No source span".into();
             return;
         };
-        for offset in 1..15 {
-            let i = (self.tab + offset) % 15;
-            if !(4..=5).contains(&i) && !(8..=13).contains(&i) {
+        for offset in 1..TABS.len() {
+            let i = (self.tab + offset) % TABS.len();
+            if !(AST..CFG).contains(&i) {
                 continue;
             }
-            let mode = match i {
-                10 => "thir-flat",
-                12 => PHASES[self.phase],
-                _ => MODES[i],
-            };
+            let mode = structure(i, self.phase);
             let Some(a) = self.arenas.get(mode) else {
                 continue;
             };
@@ -266,8 +269,8 @@ impl App {
             return true;
         }
         match k {
-            K::Tab => self.tab = (self.tab + 1) % 15,
-            K::BackTab => self.tab = (self.tab + 14) % 15,
+            K::Tab => self.tab = (self.tab + 1) % TABS.len(),
+            K::BackTab => self.tab = (self.tab + TABS.len() - 1) % TABS.len(),
             K::Char('r') => {
                 if self.progress.is_empty() {
                     *self = Self::new(self.cli.clone())
@@ -290,12 +293,12 @@ impl App {
             K::Char('/') => self.edit = Some(String::new()),
             K::Char('n' | 'N') => self.search(k == K::Char('n')),
             K::Char('m') => self.mapped(),
-            K::Char('p') if matches!(self.tab, 12 | 14) => {
+            K::Char('p') if matches!(self.tab, MIR | CFG) => {
                 for delta in 1..=3 {
                     let phase = (self.phase + delta) % 3;
                     if let Some(a) = self.arenas.get(PHASES[phase]) {
                         self.phase = phase;
-                        for i in [12, 14] {
+                        for i in [MIR, CFG] {
                             let n = &mut self.tabs[i].nav;
                             *n = Nav::default();
                             n.open.insert(0);
@@ -317,7 +320,7 @@ impl App {
         true
     }
     fn structured(&self) -> bool {
-        matches!(self.tab, 4 | 5 | 8..=14)
+        self.tab >= AST
     }
     fn search(&mut self, forward: bool) {
         let text = !self.structured() || self.tabs[self.tab].text;
@@ -334,7 +337,7 @@ impl App {
                 }
             }
         } else if let Some(a) = self.arenas.get(mode) {
-            if self.tab == 14 && t.nav.focus.is_empty() {
+            if self.tab == CFG && t.nav.focus.is_empty() {
                 let q = t.nav.query.to_lowercase();
                 let len = a.graphs.len();
                 for n in 1..=len {
@@ -370,7 +373,7 @@ impl App {
             return;
         };
         let id = n.selected;
-        if self.tab == 14 && n.focus.is_empty() {
+        if self.tab == CFG && n.focus.is_empty() {
             let d = &mut self.graph;
             let Some(g) = a.graphs.get(d.function) else {
                 return;
@@ -387,9 +390,9 @@ impl App {
                     n.inspect(a)
                 }
                 K::Enter => {
-                    self.tab = 12;
-                    self.tabs[12].text = false;
-                    self.tabs[12].nav.jump(a, b.id)
+                    self.tab = MIR;
+                    self.tabs[MIR].text = false;
+                    self.tabs[MIR].nav.jump(a, b.id)
                 }
                 K::Char('[' | ']') => {
                     let len = a.graphs.len();
@@ -436,13 +439,13 @@ impl App {
             K::Char('i') => n.inspect(a),
             K::Esc => n.escape(a),
             K::Enter
-                if self.tab == 12 && n.focus.is_empty() && a.nodes[id].ty == "BasicBlockData" =>
+                if self.tab == MIR && n.focus.is_empty() && a.nodes[id].ty == "BasicBlockData" =>
             {
                 for (i, g) in a.graphs.iter().enumerate() {
                     if let Some(j) = g.blocks.iter().position(|b| b.id == id) {
-                        self.tab = 14;
-                        self.tabs[14].text = false;
-                        self.tabs[14].nav.focus.clear();
+                        self.tab = CFG;
+                        self.tabs[CFG].text = false;
+                        self.tabs[CFG].nav.focus.clear();
                         self.graph = Diagram::default();
                         self.graph.function = i;
                         self.graph.block = j;
@@ -451,7 +454,7 @@ impl App {
                     }
                 }
             }
-            K::Enter if self.tab == 14 && a.nodes[id].link.is_some() => {
+            K::Enter if self.tab == CFG && a.nodes[id].link.is_some() => {
                 n.enter(a);
                 n.inspect(a)
             }
@@ -613,16 +616,16 @@ impl App {
         .areas(full);
         self.height = area.height as usize;
         let mut start = self.tab;
-        let mut width = NAMES[start].len() + 2;
-        while start > 0 && width + NAMES[start - 1].len() + 4 < bar.width as usize {
+        let mut width = TABS[start].0.len() + 2;
+        while start > 0 && width + TABS[start - 1].0.len() + 4 < bar.width as usize {
             start -= 1;
-            width += NAMES[start].len() + 2
+            width += TABS[start].0.len() + 2
         }
         let mut tabs = Line::default();
         if start > 0 {
             tabs.push_span("‹".fg(DIM))
         }
-        for (i, s) in NAMES.iter().enumerate().skip(start) {
+        for (i, (s, _)) in TABS.iter().enumerate().skip(start) {
             let span = format!(" {s} ");
             tabs.push_span(if self.tab == i {
                 span.bg(BLUE).fg(BG).bold()
@@ -672,12 +675,12 @@ impl App {
             }
             hint = format!(
                 "{}  {}/{}  v view",
-                MODES[self.tab],
+                TABS[self.tab].0,
                 t.row + 1,
                 t.lines.len()
             )
         } else if !text && let Some(a) = self.arenas.get(mode) {
-            if self.tab == 14 && t.nav.focus.is_empty() {
+            if self.tab == CFG && t.nav.focus.is_empty() {
                 let d = &self.graph;
                 if let Some(g) = a.graphs.get(d.function) {
                     d.draw(f, area, g);
@@ -709,7 +712,11 @@ impl App {
                 };
                 hint = format!(
                     "{}  {}  {}/{}  {}",
-                    mode,
+                    if self.tab == MIR {
+                        mode
+                    } else {
+                        TABS[self.tab].0
+                    },
                     focus,
                     n.at() + 1,
                     n.rows.len(),
@@ -796,6 +803,21 @@ mod tests {
                     .to_string()
             })
             .collect()
+    }
+    #[test]
+    fn learning_tabs() {
+        assert_eq!(
+            TABS.map(|t| t.0),
+            [
+                "Source", "Expanded", "AST", "HIR", "Typed", "THIR", "MIR", "CFG"
+            ]
+        );
+        assert_eq!(TABS[HIR].1, "hir");
+        assert_eq!(structure(HIR, 0), "hir-tree");
+        assert_eq!(structure(THIR, 0), "thir-flat");
+        for phase in 0..PHASES.len() {
+            assert_eq!(structure(MIR, phase), structure(CFG, phase));
+        }
     }
     #[test]
     fn tree_and_inspector_snapshot() {
